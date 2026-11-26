@@ -56,16 +56,30 @@ static int64_t s_pca_last_recovery_us;
 static bool s_bus_scanned;
 static uint16_t s_center_mv[AXIS_COUNT];
 static bool s_centers_ready;
-static float s_filtered[AXIS_COUNT];
+static float s_filtered_mv[AXIS_COUNT];
 static button_state_t s_buttons[BUTTON_COUNT];
 static SemaphoreHandle_t s_lock;
 static bool s_initialized;
+static int64_t s_last_axis_log_us;
 
 static const adc_channel_t s_axis_channels[AXIS_COUNT] = {
     ADC_CHANNEL_0,
     ADC_CHANNEL_1,
     ADC_CHANNEL_2,
     ADC_CHANNEL_3,
+};
+
+typedef struct {
+    int16_t minimum;
+    int16_t center;
+    int16_t maximum;
+} axis_calibration_t;
+
+static const axis_calibration_t s_axis_calibration[AXIS_COUNT] = {
+    {RC_AXIS_LX_MIN_OUT, RC_AXIS_LX_CENTER_OUT, RC_AXIS_LX_MAX_OUT},
+    {RC_AXIS_LY_MIN_OUT, RC_AXIS_LY_CENTER_OUT, RC_AXIS_LY_MAX_OUT},
+    {RC_AXIS_RX_MIN_OUT, RC_AXIS_RX_CENTER_OUT, RC_AXIS_RX_MAX_OUT},
+    {RC_AXIS_RY_MIN_OUT, RC_AXIS_RY_CENTER_OUT, RC_AXIS_RY_MAX_OUT},
 };
 
 static const char *const s_button_names[BUTTON_COUNT] = {
@@ -446,26 +460,53 @@ static void update_button_events(uint8_t buttons, uint8_t *short_events, uint8_t
     }
 }
 
-/* Normalize a joystick voltage around the saved center and apply a dead zone. */
+/* Map one measured axis output range to the full -1000..1000 control range. */
+static int16_t calibrate_axis_range(size_t index, int value)
+{
+    const axis_calibration_t *cal = &s_axis_calibration[index];
+    if (value <= cal->center) {
+        const int span = cal->center - cal->minimum;
+        if (span <= 0) {
+            return -1000;
+        }
+        value = (value - cal->center) * 1000 / span;
+    } else {
+        const int span = cal->maximum - cal->center;
+        if (span <= 0) {
+            return 1000;
+        }
+        value = (value - cal->center) * 1000 / span;
+    }
+    if (value > 1000) {
+        return 1000;
+    }
+    if (value < -1000) {
+        return -1000;
+    }
+    return (int16_t)value;
+}
+
+/* Normalize a filtered joystick voltage around its measured center. */
 static int16_t normalize_axis(size_t index, int mv)
 {
     const int center = s_center_mv[index];
-    int delta = mv - center;
-    const int span = delta >= 0 ? (RC_JOY_ADC_MAX_MV - center) : center;
+    const int delta = mv - center;
+    if (delta >= -RC_JOY_DEADZONE_MV && delta <= RC_JOY_DEADZONE_MV) {
+        return 0;
+    }
+
+    const int span = delta > 0
+        ? RC_JOY_ADC_MAX_MV - center - RC_JOY_DEADZONE_MV
+        : center - RC_JOY_DEADZONE_MV;
     if (span <= 0) {
         return 0;
     }
 
-    int value = (delta * 1000) / span;
-    if (value > 1000) {
-        value = 1000;
-    } else if (value < -1000) {
-        value = -1000;
-    }
-
-    if (value > -RC_JOY_DEADZONE_PERMILLE && value < RC_JOY_DEADZONE_PERMILLE) {
-        value = 0;
-    }
+    const int usable_delta = delta > 0
+        ? delta - RC_JOY_DEADZONE_MV
+        : delta + RC_JOY_DEADZONE_MV;
+    int value = (usable_delta * 1000) / span;
+    value = calibrate_axis_range(index, value);
 
     const bool invert[AXIS_COUNT] = {
         RC_JOY_LX_INVERT,
@@ -512,6 +553,10 @@ esp_err_t rc_input_init(void)
     s_centers_ready = load_centers();
     if (!s_centers_ready) {
         ESP_LOGW(TAG, "joystick centers are not calibrated yet");
+    } else {
+        for (size_t axis = 0; axis < AXIS_COUNT; ++axis) {
+            s_filtered_mv[axis] = s_center_mv[axis];
+        }
     }
     s_initialized = true;
     return ESP_OK;
@@ -539,7 +584,7 @@ esp_err_t rc_input_calibrate_centers(uint32_t sample_count)
     }
     for (size_t axis = 0; axis < AXIS_COUNT; ++axis) {
         s_center_mv[axis] = (uint16_t)(sums[axis] / sample_count);
-        s_filtered[axis] = 0;
+        s_filtered_mv[axis] = s_center_mv[axis];
     }
     s_centers_ready = true;
     xSemaphoreGive(s_lock);
@@ -591,15 +636,17 @@ esp_err_t rc_input_read(rc_input_state_t *state)
         return ESP_ERR_TIMEOUT;
     }
 
+    int filtered_mv[AXIS_COUNT] = {0};
     for (size_t axis = 0; axis < AXIS_COUNT; ++axis) {
-        const float target = s_centers_ready ? normalize_axis(axis, axis_mv[axis]) : 0.0f;
-        s_filtered[axis] += (target - s_filtered[axis]) * 0.28f;
+        s_filtered_mv[axis] +=
+            (axis_mv[axis] - s_filtered_mv[axis]) * RC_JOY_LOWPASS_ALPHA;
+        filtered_mv[axis] = (int)(s_filtered_mv[axis] + 0.5f);
     }
 
-    state->left_x = (int16_t)s_filtered[0];
-    state->left_y = (int16_t)s_filtered[1];
-    state->right_x = (int16_t)s_filtered[2];
-    state->right_y = (int16_t)s_filtered[3];
+    state->left_x = s_centers_ready ? normalize_axis(0, filtered_mv[0]) : 0;
+    state->left_y = s_centers_ready ? normalize_axis(1, filtered_mv[1]) : 0;
+    state->right_x = s_centers_ready ? normalize_axis(2, filtered_mv[2]) : 0;
+    state->right_y = s_centers_ready ? normalize_axis(3, filtered_mv[3]) : 0;
     state->battery_mv = (uint16_t)(
         battery_adc_mv * RC_BATTERY_DIVIDER_NUMERATOR / RC_BATTERY_DIVIDER_DENOMINATOR);
     state->buttons = buttons;
@@ -609,6 +656,26 @@ esp_err_t rc_input_read(rc_input_state_t *state)
     state->pca9554_ok = s_pca_ok;
 
     xSemaphoreGive(s_lock);
+
+    if ((now - s_last_axis_log_us) >= 500000LL) {
+        s_last_axis_log_us = now;
+        ESP_LOGI(
+            TAG,
+            "axis mv LX=%d LY=%d RX=%d RY=%d f LX=%d LY=%d RX=%d RY=%d "
+            "out LX=%d LY=%d RX=%d RY=%d",
+            axis_mv[0],
+            axis_mv[1],
+            axis_mv[2],
+            axis_mv[3],
+            filtered_mv[0],
+            filtered_mv[1],
+            filtered_mv[2],
+            filtered_mv[3],
+            state->left_x,
+            state->left_y,
+            state->right_x,
+            state->right_y);
+    }
     return ESP_OK;
 }
 

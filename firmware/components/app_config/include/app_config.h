@@ -29,7 +29,8 @@
 
 #define RC_JOY_ADC_MIN_MV                   0
 #define RC_JOY_ADC_MAX_MV                   2500
-#define RC_JOY_DEADZONE_PERMILLE            45
+#define RC_JOY_DEADZONE_MV                  300
+#define RC_JOY_LOWPASS_ALPHA                0.18f
 #define RC_BATTERY_DIVIDER_NUMERATOR        4
 #define RC_BATTERY_DIVIDER_DENOMINATOR      1
 #define RC_JOY_CENTER_CAL_SAMPLES           160U
@@ -38,11 +39,30 @@
 #define RC_JOY_RX_INVERT                    0
 #define RC_JOY_RY_INVERT                    0
 
+/*
+ * Per-axis endpoint gain correction, relative to the center measured at every
+ * boot. Steering and servo values use the previous LOW-rate endpoints after
+ * removing the biased center and 0.68 gain; throttle is unshaped already.
+ */
+#define RC_AXIS_LX_MIN_OUT                 (-600)
+#define RC_AXIS_LX_CENTER_OUT              0
+#define RC_AXIS_LX_MAX_OUT                 600
+#define RC_AXIS_LY_MIN_OUT                 (-300)
+#define RC_AXIS_LY_CENTER_OUT              0
+#define RC_AXIS_LY_MAX_OUT                 300
+#define RC_AXIS_RX_MIN_OUT                 (-600)
+#define RC_AXIS_RX_CENTER_OUT              0
+#define RC_AXIS_RX_MAX_OUT                 600
+#define RC_AXIS_RY_MIN_OUT                 (-600)
+#define RC_AXIS_RY_CENTER_OUT              0
+#define RC_AXIS_RY_MAX_OUT                 600
+
 #define RC_MOTOR_PWM_FREQ_HZ                25000U
 #define RC_MOTOR_PWM_RES                    LEDC_TIMER_10_BIT
 #define RC_MOTOR_PWM_MAX                    1023U
 #define RC_MOTOR_START_THRESHOLD            0.035f
 #define RC_MOTOR_START_DUTY                 0.065f
+#define RC_THROTTLE_INTEGRAL_PERMILLE_PER_SECOND 600
 #define RC_THROTTLE_SLEW_PER_20MS           0.035f
 #define RC_TURN_MIX_GAIN                    0.35f
 

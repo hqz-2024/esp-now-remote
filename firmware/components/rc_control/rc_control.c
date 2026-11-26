@@ -18,6 +18,7 @@ static bool s_initialized;
 static rc_control_snapshot_t s_state;
 static int64_t s_last_telemetry_us;
 static int64_t s_bind_until_us;
+static int64_t s_last_input_us;
 
 static int16_t clamp_i16(int32_t value, int16_t min, int16_t max)
 {
@@ -40,6 +41,26 @@ static int16_t apply_trim(int16_t channel, int16_t trim)
     return clamp_i16((int32_t)channel + trim, -1000, 1000);
 }
 
+/* Integrate a centered throttle stick into a latched 0..1000 throttle value. */
+static int16_t integrate_latched_throttle(int16_t current, int16_t stick_permille, int64_t dt_us)
+{
+    if (dt_us <= 0) {
+        return current;
+    }
+
+    const int64_t max_dt_us = 100000LL;
+    if (dt_us > max_dt_us) {
+        dt_us = max_dt_us;
+    }
+
+    const int32_t delta = (int32_t)(
+        (int64_t)stick_permille *
+        RC_THROTTLE_INTEGRAL_PERMILLE_PER_SECOND *
+        dt_us /
+        1000000000LL);
+    return clamp_i16((int32_t)current + delta, 0, 1000);
+}
+
 /* Translate the latest input snapshot into arm, trim and channel state. */
 esp_err_t rc_control_handle_input(const rc_input_state_t *input)
 {
@@ -52,6 +73,9 @@ esp_err_t rc_control_handle_input(const rc_input_state_t *input)
     }
 
     const int64_t now = esp_timer_get_time();
+    const int64_t input_dt_us = s_last_input_us > 0 ? now - s_last_input_us : 0;
+    s_last_input_us = now;
+    const bool link_was_ok = s_state.link_ok;
     s_state.link_ok = s_last_telemetry_us > 0 &&
                       (now - s_last_telemetry_us) < (int64_t)RC_LINK_HEALTH_TIMEOUT_MS * 1000LL;
     s_state.pca9554_ok = input->pca9554_ok;
@@ -63,24 +87,40 @@ esp_err_t rc_control_handle_input(const rc_input_state_t *input)
     s_state.battery_mv = input->battery_mv;
     s_state.bind_requested = s_bind_until_us > now;
 
-    if (!s_state.link_ok && s_state.armed) {
-        s_state.armed = false;
-        set_message("LINK LOST");
+    if (!s_state.link_ok) {
+        if (link_was_ok || s_state.armed) {
+            s_state.throttle_permille = 0;
+        }
+        if (s_state.armed) {
+            s_state.armed = false;
+            set_message("LINK LOST");
+        }
     }
-    if (!s_state.pca9554_ok && s_state.armed) {
-        s_state.armed = false;
-        set_message("BUTTON FAULT");
+    if (!s_state.pca9554_ok) {
+        s_state.throttle_permille = 0;
+        if (s_state.armed) {
+            s_state.armed = false;
+            set_message("BUTTON FAULT");
+        }
+    }
+
+    if (s_state.pca9554_ok) {
+        s_state.throttle_permille = integrate_latched_throttle(
+            s_state.throttle_permille,
+            input->left_y,
+            input_dt_us);
     }
 
     if (input->short_events & RC_BUTTON_A) {
         if (!s_state.armed && s_state.link_ok &&
             s_state.receiver_status == RC_RX_STATUS_LINKED &&
             input->battery_mv >= 3300 &&
-            input->left_y <= RC_ARM_LOW_THROTTLE_PERMILLE) {
+            s_state.throttle_permille <= RC_ARM_LOW_THROTTLE_PERMILLE) {
             s_state.armed = true;
             set_message("ARMED");
         } else if (s_state.armed) {
             s_state.armed = false;
+            s_state.throttle_permille = 0;
             set_message("DISARMED");
         } else {
             set_message("THROTTLE/LINK");
@@ -88,6 +128,7 @@ esp_err_t rc_control_handle_input(const rc_input_state_t *input)
     }
     if (input->short_events & RC_BUTTON_B) {
         s_state.armed = false;
+        s_state.throttle_permille = 0;
         set_message("KILL");
     }
     if (input->short_events & RC_BUTTON_C) {
@@ -127,7 +168,6 @@ esp_err_t rc_control_handle_input(const rc_input_state_t *input)
         s_state.right_x = 0;
     }
 
-    s_state.throttle_permille = input->left_y > 0 ? input->left_y : 0;
     s_state.steering_permille = apply_trim(
         rc_protocol_shape_channel(input->left_x, s_state.rate_high, s_state.expo),
         s_state.trim[0]);

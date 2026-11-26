@@ -192,7 +192,7 @@ static void render_screen(const rc_control_snapshot_t *state)
             break;
         case HUD_MODE_SAFE:
         default:
-            footer = "THROTTLE ZERO";
+            footer = state->throttle_permille > 0 ? "THROTTLE HOLD" : "THROTTLE ZERO";
             break;
     }
 
@@ -241,33 +241,33 @@ static void render_screen(const rc_control_snapshot_t *state)
         state->link_ok ? RC_COLOR_HUD_YELLOW : RC_COLOR_HUD_SECONDARY);
 
     rc_display_draw_text(57, 17, "STR", RC_COLOR_HUD_CYAN, 1);
-    format_channel(channel1, sizeof(channel1), state->steering_permille);
+    format_channel(channel1, sizeof(channel1), state->left_x);
     rc_display_draw_text(56, 27, channel1, RC_COLOR_HUD_PRIMARY, 2);
     draw_horizontal_center(
         57,
         51,
         44,
-        state->steering_permille,
+        state->left_x,
         state->link_ok ? RC_COLOR_HUD_CYAN : RC_COLOR_HUD_SECONDARY);
 
     rc_display_draw_text(109, 17, "SERVO", RC_COLOR_HUD_CYAN, 1);
     rc_display_draw_text(109, 29, "S1", RC_COLOR_HUD_CYAN, 1);
-    format_channel(channel1, sizeof(channel1), state->servo1_permille);
+    format_channel(channel1, sizeof(channel1), state->right_y);
     rc_display_draw_text(130, 29, channel1, RC_COLOR_HUD_PRIMARY, 1);
     draw_horizontal_center(
         119,
         39,
         34,
-        state->servo1_permille,
+        state->right_y,
         state->link_ok ? RC_COLOR_HUD_CYAN : RC_COLOR_HUD_SECONDARY);
     rc_display_draw_text(109, 45, "S2", RC_COLOR_HUD_CYAN, 1);
-    format_channel(channel2, sizeof(channel2), state->servo2_permille);
+    format_channel(channel2, sizeof(channel2), state->right_x);
     rc_display_draw_text(130, 45, channel2, RC_COLOR_HUD_PRIMARY, 1);
     draw_horizontal_center(
         119,
         55,
         34,
-        state->servo2_permille,
+        state->right_x,
         state->link_ok ? RC_COLOR_HUD_CYAN : RC_COLOR_HUD_SECONDARY);
 
     rc_display_draw_line(2, 61, RC_TX_LCD_WIDTH - 3, 61, border);
@@ -391,13 +391,11 @@ void app_main(void)
     ESP_ERROR_CHECK(rc_display_flush());
 
     ESP_ERROR_CHECK(rc_input_init());
-    if (!rc_input_centers_ready()) {
-        rc_display_clear(RC_COLOR_BG);
-        rc_display_draw_text(16, 22, "CENTER STICKS", RC_COLOR_YELLOW, 1);
-        rc_display_draw_text(40, 44, "CALIBRATING", RC_COLOR_WHITE, 1);
-        ESP_ERROR_CHECK(rc_display_flush());
-        ESP_ERROR_CHECK(rc_input_calibrate_centers(RC_JOY_CENTER_CAL_SAMPLES));
-    }
+    rc_display_clear(RC_COLOR_BG);
+    rc_display_draw_text(16, 22, "CENTER STICKS", RC_COLOR_YELLOW, 1);
+    rc_display_draw_text(40, 44, "CALIBRATING", RC_COLOR_WHITE, 1);
+    ESP_ERROR_CHECK(rc_display_flush());
+    ESP_ERROR_CHECK(rc_input_calibrate_centers(RC_JOY_CENTER_CAL_SAMPLES));
 
     ESP_ERROR_CHECK(rc_control_init());
     ESP_ERROR_CHECK(rc_link_init(NULL, on_telemetry));

@@ -1,8 +1,11 @@
 #include "rc_motor.h"
 
 #include "app_config.h"
+#include "driver/gpio.h"
 #include "driver/ledc.h"
 #include "esp_check.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 static const char *TAG = "rc_motor";
 static bool s_initialized;
@@ -27,6 +30,18 @@ esp_err_t rc_motor_init(void)
     if (s_initialized) {
         return ESP_ERR_INVALID_STATE;
     }
+
+    const gpio_config_t hold_off = {
+        .pin_bit_mask = (1ULL << RC_RX_MOTOR1_GPIO) | (1ULL << RC_RX_MOTOR2_GPIO),
+        .mode = GPIO_MODE_OUTPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_ENABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    ESP_RETURN_ON_ERROR(gpio_config(&hold_off), TAG, "hold motor gates low");
+    ESP_RETURN_ON_ERROR(gpio_set_level(RC_RX_MOTOR1_GPIO, 0), TAG, "motor 1 gate low");
+    ESP_RETURN_ON_ERROR(gpio_set_level(RC_RX_MOTOR2_GPIO, 0), TAG, "motor 2 gate low");
+    vTaskDelay(pdMS_TO_TICKS(20));
 
     const ledc_timer_config_t timer = {
         .speed_mode = LEDC_LOW_SPEED_MODE,
@@ -56,7 +71,15 @@ esp_err_t rc_motor_init(void)
         .hpoint = 0,
     };
     ESP_RETURN_ON_ERROR(ledc_channel_config(&channel1), TAG, "motor 1");
+    ESP_RETURN_ON_ERROR(
+        ledc_stop(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, 0),
+        TAG,
+        "motor 1 idle low");
     ESP_RETURN_ON_ERROR(ledc_channel_config(&channel2), TAG, "motor 2");
+    ESP_RETURN_ON_ERROR(
+        ledc_stop(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_1, 0),
+        TAG,
+        "motor 2 idle low");
     s_initialized = true;
     return ESP_OK;
 }
@@ -84,5 +107,12 @@ esp_err_t rc_motor_set_normalized(float left, float right)
 
 esp_err_t rc_motor_stop(void)
 {
-    return rc_motor_set_normalized(0.0f, 0.0f);
+    if (!s_initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    ESP_RETURN_ON_ERROR(
+        ledc_stop(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, 0),
+        TAG,
+        "stop motor 1");
+    return ledc_stop(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_1, 0);
 }
