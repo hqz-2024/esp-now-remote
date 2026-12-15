@@ -43,16 +43,16 @@ firmware/
 
 ## 首次编译
 
-在 PowerShell 中执行：
+在仓库根目录的 PowerShell 中执行：
 
 ```powershell
-. C:\Users\hqz\Desktop\esp32s3\esp-now-remote\firmware\tools\enter-idf.ps1
+. .\firmware\tools\enter-idf.ps1
 
-cd C:\Users\hqz\Desktop\esp32s3\esp-now-remote\firmware\remote
+cd .\firmware\remote
 idf.py set-target esp32c3
 idf.py build
 
-cd C:\Users\hqz\Desktop\esp32s3\esp-now-remote\firmware\receiver
+cd ..\receiver
 idf.py set-target esp32c3
 idf.py build
 ```
@@ -60,14 +60,14 @@ idf.py build
 也可以直接运行：
 
 ```powershell
-pwsh -File C:\Users\hqz\Desktop\esp32s3\esp-now-remote\firmware\tools\build-all.ps1
+pwsh -File .\firmware\tools\build-all.ps1
 ```
 
 已验证生成：
 
 ```text
-remote/build/esp_now_remote.bin
-receiver/build/esp_now_receiver.bin
+firmware/remote/build/esp_now_remote.bin
+firmware/receiver/build/esp_now_receiver.bin
 ```
 
 ## 烧录
@@ -213,7 +213,8 @@ RC_JOY_RX_INVERT
 RC_JOY_RY_INVERT
 ```
 
-默认 ADC 有效范围为 `0-2500 mV`，回中值自动测量。死区为 `45/1000`。
+默认 ADC 有效范围为 `0–2500 mV`，回中值在每次启动时自动测量。当前
+`RC_JOY_DEADZONE_MV = 300`，即中位两侧各 `±300 mV` 内保持为 0。
 
 ## 安全测试
 

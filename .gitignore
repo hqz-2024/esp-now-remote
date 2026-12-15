@@ -1,0 +1,59 @@
+# ESP-IDF generated files
+**/build/
+**/sdkconfig
+**/sdkconfig.old
+**/managed_components/
+**/CMakeCache.txt
+**/compile_commands.json
+
+# Python and test caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# IDE and local workspace settings
+.vscode/
+.idea/
+*.swp
+*.swo
+*.user
+*.suo
+
+# Keil and STM32 reference-project outputs
+**/OBJ/
+**/Listings/
+*.uvguix.*
+*.uvoptx
+*.uvopt
+*.axf
+*.crf
+*.lnp
+JLinkSettings.ini
+
+# Generated binaries and logs
+*.bin
+*.elf
+*.hex
+*.map
+*.log
+*.tmp
+*.bak
+
+# Local one-off tooling
+/work/
+
+# Secrets and environment files
+.env
+.env.*
+*.pem
+*.key
+id_rsa*
+
+# Operating-system metadata
+.DS_Store
+Thumbs.db
+desktop.ini
